@@ -371,12 +371,112 @@ function buildTests() {
   });
 }
 
+// Estimated GRE scaled scores.
+// Raw score is the number of correct answers. Every question counts the same and wrong answers cost nothing.
+// ETS publishes raw-to-scaled tables for its own practice tests, which have 35 scored questions per measure.
+// The raw score is put on that 35-question scale, looked up in both tables, and the two results are averaged.
+// ETS does not publish a table for the current adaptive test, so the result is an estimate.
+// Practice Test 1: https://www.ets.org/content/dam/ets-india/pdfs/gre/gre-practice-test-1-evaluating-performance-18-point.pdf
+// Practice Test 3: https://www.cn.ets.org/pdfs/gre/gre-practice-test-3-evaluating-performance-18-point.pdf
+const SCALED_SCORES = {   // index is the raw score, 0 to 35
+  verbal: [
+    [130, 130, 130, 130, 130, 131, 134, 136, 138, 139, 141, 142, 144, 145, 146, 147, 149, 150, 151, 152, 153, 154, 155, 156, 157, 159, 160, 161, 162, 164, 165, 167, 168, 170, 170, 170],
+    [130, 130, 130, 132, 134, 136, 138, 139, 141, 142, 144, 145, 146, 147, 148, 149, 150, 151, 152, 153, 154, 155, 156, 157, 158, 159, 160, 161, 162, 163, 165, 166, 167, 169, 170, 170]
+  ],
+  quant: [
+    [130, 130, 130, 130, 130, 130, 132, 134, 136, 138, 139, 141, 142, 144, 145, 146, 147, 149, 150, 151, 152, 153, 155, 156, 157, 158, 160, 161, 163, 164, 166, 167, 169, 170, 170, 170],
+    [130, 130, 130, 130, 132, 134, 136, 137, 138, 140, 141, 142, 143, 144, 145, 146, 147, 148, 149, 149, 150, 151, 152, 153, 154, 155, 156, 157, 159, 160, 162, 163, 165, 167, 170, 170]
+  ]
+};
+// Percent of test takers who scored lower, for scores 130 to 170. ETS, July 2022 to June 2025. null means ETS reports none.
+// https://www.br.ets.org/content/dam/ets-org/pdfs/gre/gre-guide-table-1a.pdf
+const PERCENTILES = {
+  verbal: [null, 1, 1, 2, 2, 3, 4, 5, 6, 8, 10, 11, 14, 16, 18, 21, 24, 27, 30, 34, 39, 43, 48, 54, 59, 64, 68, 72, 76, 79, 82, 85, 88, 90, 93, 95, 96, 97, 98, 99, 99],
+  quant: [null, null, null, 1, 1, 1, 2, 2, 3, 4, 5, 6, 7, 9, 10, 12, 14, 16, 19, 21, 23, 26, 29, 31, 34, 37, 39, 42, 45, 47, 50, 53, 57, 60, 63, 67, 72, 75, 80, 85, 89]
+};
+
+function estimateScaled(measure, correct, total) {
+  if (!total) return null;
+  const raw = (correct / total) * 35;
+  const below = Math.floor(raw);
+  const above = Math.min(35, below + 1);
+  const results = SCALED_SCORES[measure].map(table => table[below] + (raw - below) * (table[above] - table[below]));
+  const score = Math.round((results[0] + results[1]) / 2);
+  return { score, low: Math.round(Math.min(...results)), high: Math.round(Math.max(...results)), percentile: PERCENTILES[measure][score - 130] };
+}
+
+function scaledScores(result) {
+  const verbal = estimateScaled("verbal", result.verbalCorrect, result.verbalTotal);
+  const quant = estimateScaled("quant", result.quantCorrect, result.quantTotal);
+  return { verbal, quant };
+}
+
+function describeScaled(estimate) {
+  const range = estimate.low === estimate.high ? "" : `Range ${estimate.low} to ${estimate.high}. `;
+  return `${range}${estimate.percentile === null ? "" : `Above ${estimate.percentile}% of test takers.`}`;
+}
+
+
 function formatNumber(value) {
   if (Number.isInteger(value)) return String(value);
   return String(Math.round(value * 100) / 100);
 }
 
 const tests = buildTests();
+
+// Turns {a//b}, ^{ }, _{ } and √{ } into fractions, powers, subscripts and radicals. Everything else is escaped.
+function renderMath(text) {
+  const source = String(text);
+  let at = 0;
+  function group() {
+    const parts = [""];
+    while (at < source.length && source[at] !== "}") {
+      if (source.startsWith("//", at)) { parts.push(""); at += 2; continue; }
+      parts[parts.length - 1] += piece();
+    }
+    at += 1;
+    return parts;
+  }
+  function piece() {
+    const char = source[at];
+    if ("^_√".includes(char) && source[at + 1] === "{") {
+      at += 2;
+      const inner = group().join("//");
+      if (char === "^") return `<sup>${inner}</sup>`;
+      if (char === "_") return `<sub>${inner}</sub>`;
+      return `<span class="radical">√<span>${inner}</span></span>`;
+    }
+    if (char === "{") {
+      at += 1;
+      const parts = group();
+      return parts.length === 2 ? `<span class="fraction"><span>${parts[0]}</span><span>${parts[1]}</span></span>` : `{${parts.join("//")}}`;
+    }
+    at += 1;
+    return escapeHtml(char);
+  }
+  let html = "";
+  while (at < source.length) html += piece();
+  return html;
+}
+
+function showText(element, text, question) {
+  if (question.math) element.innerHTML = renderMath(text);
+  else element.textContent = text;
+}
+
+function renderImages(images) {
+  const wrapper = document.createElement("div");
+  wrapper.className = "figure-row";
+  images.forEach(image => {
+    const img = document.createElement("img");
+    img.src = image.src;
+    img.alt = image.alt;
+    img.width = image.width;
+    img.height = Math.round(image.width * image.ratio[1] / image.ratio[0]);
+    wrapper.appendChild(img);
+  });
+  return wrapper;
+}
 const SCORE_HISTORY_KEY = "greSet2ScoreHistory";
 const SESSION_STORAGE_KEY = "greSet2Sessions";
 const state = {
@@ -533,19 +633,19 @@ function renderTestList() {
       <div class="test-main">
         <span class="test-icon">${getFocusIcon(category)}</span>
         <div>
-          <p class="eyebrow">Set 2</p>
+          <p class="eyebrow">${test.source || "Set 2"}</p>
           <h3>${test.name}</h3>
           <p>${test.description}</p>
         </div>
       </div>
       <div class="test-meta">
-        <span>V</span>
+        ${test.source ? "" : "<span>V</span>"}
         <span>Q</span>
         <small>${totalQuestions} questions</small>
       </div>
       <div class="test-focus-cell">
         <strong>${test.focus}</strong>
-        <span class="complexity-pill complexity-${slugify(test.complexity)}">${escapeHtml(test.complexity)} complexity</span>
+        ${test.complexity ? `<span class="complexity-pill complexity-${slugify(test.complexity)}">${escapeHtml(test.complexity)} complexity</span>` : ""}
         <span>${formatMinutes(totalMinutes)}</span>
       </div>
       <div class="test-start-controls">
@@ -578,7 +678,7 @@ function renderTestList() {
 }
 
 function testMatchesFilters(test) {
-  const searchTarget = `${test.name} ${test.focus} ${test.description}`.toLowerCase();
+  const searchTarget = `${test.source || ""} ${test.name} ${test.focus} ${test.description}`.toLowerCase();
   if (state.filters.search && !searchTarget.includes(state.filters.search)) return false;
   if (state.filters.focus !== "all" && getFocusCategory(test) !== state.filters.focus) return false;
   if (state.filters.section === "all") return true;
@@ -588,6 +688,7 @@ function testMatchesFilters(test) {
 
 function getFocusCategory(test) {
   if (test.quantFocus === "hard") return "hard";
+  if (test.quantFocus === "book") return "book";
   if (test.quantFocus.startsWith("geometry")) return "geometry";
   if (test.quantFocus === "algebra") return "algebra";
   if (test.quantFocus === "arithmetic") return "arithmetic";
@@ -602,7 +703,8 @@ function getFocusIcon(category) {
     algebra: "x",
     arithmetic: "%",
     data: "#",
-    hard: "H"
+    hard: "H",
+    book: "B"
   }[category] || "T";
 }
 
@@ -864,9 +966,9 @@ function renderExam() {
   els.realModeCopy.classList.toggle("hidden", !state.realMode);
   els.progressCopy.textContent = `Question ${state.currentQuestionIndex + 1} of ${section.questions.length}`;
   els.questionType.textContent = question.subtype;
-  els.questionHeading.textContent = question.prompt;
+  showText(els.questionHeading, question.prompt, question);
   els.hintPanel.classList.add("hidden");
-  els.hintPanel.textContent = question.hint;
+  showText(els.hintPanel, question.hint, question);
   renderSectionNav();
   renderQuestionNav();
   renderQuestionContent(question);
@@ -931,12 +1033,16 @@ function renderQuestionContent(question) {
     els.questionContent.appendChild(passage);
   }
 
+  if (question.images) {
+    els.questionContent.appendChild(renderImages(question.images));
+  }
+
   if (question.quantityA && question.quantityB) {
     const grid = document.createElement("div");
     grid.className = "quantity-grid";
     grid.innerHTML = `
-      <div><strong>Quantity A</strong><span>${escapeHtml(question.quantityA)}</span></div>
-      <div><strong>Quantity B</strong><span>${escapeHtml(question.quantityB)}</span></div>
+      <div><strong>Quantity A</strong><span>${question.math ? renderMath(question.quantityA) : escapeHtml(question.quantityA)}</span></div>
+      <div><strong>Quantity B</strong><span>${question.math ? renderMath(question.quantityB) : escapeHtml(question.quantityB)}</span></div>
     `;
     els.questionContent.appendChild(grid);
   }
@@ -1163,7 +1269,7 @@ function renderAnswerArea(question) {
     input.checked = isChoiceSelected(question, input.value);
     input.addEventListener("change", () => updateChoiceAnswer(question, input.value, input.checked));
     const span = document.createElement("span");
-    span.textContent = choice;
+    showText(span, choice, question);
     label.append(input, span);
     els.answerArea.appendChild(label);
   });
@@ -1294,18 +1400,20 @@ function showSummary() {
 function renderScoreCards() {
   const score = calculateCurrentScore();
 
-  const cards = [
-    { label: "Scored Accuracy", value: `${score.correct}/${score.total}`, note: `${score.accuracy}% correct` },
-    { label: "Verbal", value: `${score.verbalCorrect}/${score.verbalTotal}`, note: "Text completion, sentence equivalence, reading" },
-    { label: "Quant", value: `${score.quantCorrect}/${score.quantTotal}`, note: "Comparison, multiple choice, numeric entry" },
-  ];
+  const { verbal, quant } = scaledScores(score);
+  const cards = [];
+  if (verbal) cards.push({ label: "Verbal (130 to 170)", value: verbal.score, note: describeScaled(verbal), raw: `Raw score ${score.verbalCorrect} of ${score.verbalTotal}` });
+  if (quant) cards.push({ label: "Quant (130 to 170)", value: quant.score, note: describeScaled(quant), raw: `Raw score ${score.quantCorrect} of ${score.quantTotal}` });
+  if (verbal && quant) cards.push({ label: "Combined (260 to 340)", value: verbal.score + quant.score, note: "Verbal plus Quant", raw: `Raw score ${score.correct} of ${score.total}` });
   els.scoreCards.innerHTML = cards.map(card => `
     <article class="score-card">
       <span>${card.label}</span>
       <strong>${card.value}</strong>
+      <span>${card.raw}</span>
       <span>${card.note}</span>
     </article>
   `).join("");
+  els.scoreCards.insertAdjacentHTML("beforeend", `<p class="score-note">Estimated from ETS practice test tables. The real test adapts to your first section, so an official score can differ.</p>`);
 }
 
 function calculateCurrentScore() {
@@ -1388,12 +1496,12 @@ function renderScoresDashboard() {
         <span>Finish a test to start tracking scores.</span>
       </article>
       <article class="score-card">
-        <span>Best Accuracy</span>
+        <span>Best Verbal</span>
         <strong>--</strong>
         <span>No score history yet</span>
       </article>
       <article class="score-card">
-        <span>Average Accuracy</span>
+        <span>Best Quant</span>
         <strong>--</strong>
         <span>No score history yet</span>
       </article>
@@ -1403,14 +1511,14 @@ function renderScoresDashboard() {
         <span>Optional strict mode</span>
       </article>
     `;
-    els.scoreTrendChart.innerHTML = `<div class="empty-state">Complete tests to draw your accuracy trend.</div>`;
+    els.scoreTrendChart.innerHTML = `<div class="empty-state">Complete tests to draw your score trend.</div>`;
     els.sectionBarChart.innerHTML = `<div class="empty-state">Verbal and quant averages will appear here.</div>`;
     els.scoreHistory.innerHTML = `<div class="empty-state">No completed tests saved yet.</div>`;
     return;
   }
 
-  const best = Math.max(...history.map(item => item.accuracy));
-  const average = Math.round(history.reduce((total, item) => total + item.accuracy, 0) / history.length);
+  const scaled = history.map(scaledScores);
+  const best = measure => Math.max(...scaled.map(item => item[measure] ? item[measure].score : 0)) || "--";
   const realRuns = history.filter(item => item.mode === "Real").length;
   const latest = history[0];
 
@@ -1421,18 +1529,18 @@ function renderScoresDashboard() {
       <span>${realRuns} in real mode</span>
     </article>
     <article class="score-card">
-      <span>Best Accuracy</span>
-      <strong>${best}%</strong>
-      <span>Highest saved score</span>
+      <span>Best Verbal</span>
+      <strong>${best("verbal")}</strong>
+      <span>Estimated, 130 to 170</span>
     </article>
     <article class="score-card">
-      <span>Average Accuracy</span>
-      <strong>${average}%</strong>
-      <span>Across saved tests</span>
+      <span>Best Quant</span>
+      <strong>${best("quant")}</strong>
+      <span>Estimated, 130 to 170</span>
     </article>
     <article class="score-card">
       <span>Latest Test</span>
-      <strong>${latest.accuracy}%</strong>
+      <strong class="score-pair">${scoreText(latest)}</strong>
       <span>${escapeHtml(latest.testName)} | ${escapeHtml(latest.mode)}</span>
     </article>
   `;
@@ -1441,49 +1549,66 @@ function renderScoresDashboard() {
   renderScoreHistory(history);
 }
 
+function scoreText(item) {
+  const { verbal, quant } = scaledScores(item);
+  return [verbal && `V ${verbal.score}`, quant && `Q ${quant.score}`].filter(Boolean).join(", ");
+}
+
 function renderScoreTrendChart(history) {
-  const data = history.slice(0, 8).reverse();
+  const data = history.slice(0, 8).reverse().map(scaledScores);
   const width = 520;
-  const height = 210;
-  const padding = 34;
-  const usableWidth = width - padding * 2;
-  const usableHeight = height - padding * 2;
-  const points = data.map((item, index) => {
-    const x = data.length === 1 ? width / 2 : padding + (index / (data.length - 1)) * usableWidth;
-    const y = padding + (1 - item.accuracy / 100) * usableHeight;
-    return { x, y, item };
-  });
-  const pointList = points.map(point => `${point.x},${point.y}`).join(" ");
-  const circles = points.map(point => `
-    <circle cx="${point.x}" cy="${point.y}" r="4"></circle>
-    <text x="${point.x}" y="${point.y - 10}" text-anchor="middle">${point.item.accuracy}%</text>
+  const height = 230;
+  const left = 40;
+  const right = 24;
+  const top = 26;
+  const bottom = 20;
+  const xAt = index => data.length === 1 ? width / 2 : left + 16 + (index / (data.length - 1)) * (width - left - right - 16);
+  const yAt = score => top + ((170 - score) / 40) * (height - top - bottom);
+  const grid = [130, 140, 150, 160, 170].map(score => `
+    <line class="grid-line" x1="${left}" y1="${yAt(score)}" x2="${width - right}" y2="${yAt(score)}"></line>
+    <text class="axis-text" x="${left - 8}" y="${yAt(score) + 4}" text-anchor="end">${score}</text>
   `).join("");
+  const lines = ["verbal", "quant"].map(measure => {
+    const other = measure === "verbal" ? "quant" : "verbal";
+    const points = data.map((item, index) => item[measure] && {
+      x: xAt(index),
+      y: yAt(item[measure].score),
+      score: item[measure].score,
+      above: !item[other] || item[measure].score > item[other].score || (item[measure].score === item[other].score && measure === "quant")
+    }).filter(Boolean);
+    return `
+      <g class="${measure}-line">
+        <polyline points="${points.map(point => `${point.x},${point.y}`).join(" ")}"></polyline>
+        ${points.map(point => `
+          <circle cx="${point.x}" cy="${point.y}" r="4"></circle>
+          <text x="${point.x}" y="${point.above ? point.y - 10 : point.y + 19}" text-anchor="middle">${point.score}</text>
+        `).join("")}
+      </g>
+    `;
+  }).join("");
 
   els.scoreTrendChart.innerHTML = `
-    <svg viewBox="0 0 ${width} ${height}" role="img" aria-label="Accuracy trend chart">
-      <line x1="${padding}" y1="${padding}" x2="${padding}" y2="${height - padding}"></line>
-      <line x1="${padding}" y1="${height - padding}" x2="${width - padding}" y2="${height - padding}"></line>
-      <polyline points="${pointList}"></polyline>
-      ${circles}
+    <div class="chart-key"><span class="verbal-key">Verbal</span><span class="quant-key">Quant</span></div>
+    <svg viewBox="0 0 ${width} ${height}" role="img" aria-label="Estimated Verbal and Quant scores for recent tests">
+      ${grid}
+      ${lines}
     </svg>
   `;
 }
 
 function renderSectionBarChart(history) {
-  const verbalAverage = Math.round(history.reduce((total, item) => total + item.verbalAccuracy, 0) / history.length);
-  const quantAverage = Math.round(history.reduce((total, item) => total + item.quantAccuracy, 0) / history.length);
-  const bars = [
-    { label: "Verbal", value: verbalAverage },
-    { label: "Quant", value: quantAverage }
-  ];
+  const bars = [["Verbal", "verbal"], ["Quant", "quant"]].map(([label, measure]) => {
+    const scores = history.map(item => scaledScores(item)[measure]).filter(Boolean).map(item => item.score);
+    return { label, value: scores.length ? Math.round(scores.reduce((total, score) => total + score, 0) / scores.length) : null };
+  });
 
   els.sectionBarChart.innerHTML = bars.map(bar => `
     <div class="bar-row">
       <span>${bar.label}</span>
-      <div class="bar-track"><div style="width: ${bar.value}%"></div></div>
-      <strong>${bar.value}%</strong>
+      <div class="bar-track"><div style="width: ${bar.value === null ? 0 : ((bar.value - 130) / 40) * 100}%"></div></div>
+      <strong>${bar.value ?? "--"}</strong>
     </div>
-  `).join("");
+  `).join("") + `<p class="chart-note">Average estimated score. The bar runs from 130 to 170.</p>`;
 }
 
 function renderScoreHistory(history) {
@@ -1495,7 +1620,7 @@ function renderScoreHistory(history) {
           <strong>${escapeHtml(item.testName)}</strong>
           <span>${escapeHtml(item.focus)} | ${escapeHtml(item.mode)} mode</span>
         </div>
-        <span>${item.accuracy}%</span>
+        <span>${scoreText(item)}</span>
         <small>${Number.isNaN(date.getTime()) ? "" : date.toLocaleDateString()}</small>
       </article>
     `;
@@ -1537,12 +1662,13 @@ function showReviewDetail(questionId) {
   if (question.difficulty) {
     const tag = document.createElement("p");
     tag.className = "eyebrow";
-    tag.textContent = `${question.difficulty} | ${question.topic}`;
+    tag.textContent = question.source ? `${question.topic} | ${question.source}` : `${question.difficulty} | ${question.topic}`;
     els.reviewDetail.appendChild(tag);
   }
 
   const prompt = document.createElement("p");
-  prompt.textContent = question.prompt;
+  prompt.className = "review-prompt";
+  showText(prompt, question.prompt, question);
   els.reviewDetail.appendChild(prompt);
 
   if (question.passage) {
@@ -1556,12 +1682,16 @@ function showReviewDetail(questionId) {
     els.reviewDetail.appendChild(passage);
   }
 
+  if (question.images) {
+    els.reviewDetail.appendChild(renderImages(question.images));
+  }
+
   if (question.quantityA && question.quantityB) {
     const grid = document.createElement("div");
     grid.className = "quantity-grid";
     grid.innerHTML = `
-      <div><strong>Quantity A</strong><span>${escapeHtml(question.quantityA)}</span></div>
-      <div><strong>Quantity B</strong><span>${escapeHtml(question.quantityB)}</span></div>
+      <div><strong>Quantity A</strong><span>${question.math ? renderMath(question.quantityA) : escapeHtml(question.quantityA)}</span></div>
+      <div><strong>Quantity B</strong><span>${question.math ? renderMath(question.quantityB) : escapeHtml(question.quantityB)}</span></div>
     `;
     els.reviewDetail.appendChild(grid);
   }
@@ -1578,13 +1708,13 @@ function showReviewDetail(questionId) {
   pair.className = "answer-pair";
   pair.innerHTML = `
     <div><strong>Status</strong><br><span class="status-pill ${status.className}">${status.label}</span></div>
-    <div><strong>Your answer</strong><br>${escapeHtml(userAnswer)}</div>
-    <div><strong>Correct answer</strong><br>${escapeHtml(correctAnswer)}</div>
+    <div><strong>Your answer</strong><br>${question.math ? renderMath(userAnswer) : escapeHtml(userAnswer)}</div>
+    <div><strong>Correct answer</strong><br>${question.math ? renderMath(correctAnswer) : escapeHtml(correctAnswer)}</div>
   `;
   els.reviewDetail.appendChild(pair);
 
   const solution = document.createElement("div");
-  solution.innerHTML = `<h4>Solution</h4><p>${escapeHtml(question.explanation)}</p>`;
+  solution.innerHTML = `<h4>Solution</h4><p>${question.math ? renderMath(question.explanation) : escapeHtml(question.explanation)}</p>`;
   els.reviewDetail.appendChild(solution);
   renderReviewList();
 }
