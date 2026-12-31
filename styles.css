@@ -1373,4 +1373,7 @@ sup, sub { font-size: 0.72em; line-height: 0; }
 .line-chart .verbal-line text, .line-chart .quant-line text { fill: var(--series); font-weight: 700; }
 .line-chart .grid-line { stroke: #dbe5f1; stroke-width: 1; }
 .line-chart .axis-text { fill: var(--muted); font-size: 11px; }
+.review-panel { min-width: 0; scroll-margin-top: calc(var(--topbar, 0px) + 8px); }
+.review-nav { position: sticky; top: calc(var(--topbar, 0px) + 8px); z-index: 2; display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; padding: 8px; border: 1px solid var(--line); border-radius: 8px; background: #ffffff; font-weight: 700; }
+.review-nav button { min-width: 64px; min-height: 44px; font-size: 1.3rem; line-height: 1; }
 :focus-visible { outline: 3px solid #7fb0ea; outline-offset: 2px; }

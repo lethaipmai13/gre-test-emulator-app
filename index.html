@@ -246,9 +246,16 @@
               <p class="section-label">Review</p>
               <div id="review-list" class="review-list"></div>
             </aside>
-            <article id="review-detail" class="review-detail">
+            <div id="review-panel" class="review-panel">
+              <div class="review-nav">
+                <button id="review-previous" class="secondary-button" type="button" aria-label="Previous question" title="Previous question">←</button>
+                <span id="review-position" aria-live="polite"></span>
+                <button id="review-next" class="secondary-button" type="button" aria-label="Next question" title="Next question">→</button>
+              </div>
+              <article id="review-detail" class="review-detail">
               <p class="muted">Select a question to review the correct answer and solution.</p>
             </article>
+            </div>
           </div>
         </section>
       </main>

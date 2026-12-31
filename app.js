@@ -1645,6 +1645,39 @@ function renderReviewList() {
   });
 }
 
+function moveReview(step) {
+  const items = flattenQuestions();
+  const next = items[items.findIndex(entry => entry.question.id === state.reviewQuestionId) + step];
+  if (!next) return;
+  showReviewDetail(next.question.id);
+  const panel = document.getElementById("review-panel");
+  if (panel.getBoundingClientRect().top < topbarHeight()) panel.scrollIntoView({ block: "start" });
+}
+
+document.getElementById("review-previous").addEventListener("click", () => moveReview(-1));
+document.getElementById("review-next").addEventListener("click", () => moveReview(1));
+
+// Height of the bar fixed to the top of the window, or 0 where the bar scrolls away
+function topbarHeight() {
+  const bar = document.querySelector(".topbar");
+  return getComputedStyle(bar).position === "sticky" ? bar.offsetHeight : 0;
+}
+
+function placeReviewNav() {
+  document.documentElement.style.setProperty("--topbar", `${topbarHeight()}px`);
+}
+
+window.addEventListener("resize", placeReviewNav);
+
+function updateReviewNav() {
+  placeReviewNav();
+  const items = flattenQuestions();
+  const index = items.findIndex(entry => entry.question.id === state.reviewQuestionId);
+  document.getElementById("review-position").textContent = `Question ${index + 1} of ${items.length}`;
+  document.getElementById("review-previous").disabled = index <= 0;
+  document.getElementById("review-next").disabled = index >= items.length - 1;
+}
+
 function showReviewDetail(questionId) {
   state.reviewQuestionId = questionId;
   const item = flattenQuestions().find(entry => entry.question.id === questionId);
@@ -1717,6 +1750,7 @@ function showReviewDetail(questionId) {
   solution.innerHTML = `<h4>Solution</h4><p>${question.math ? renderMath(question.explanation) : escapeHtml(question.explanation)}</p>`;
   els.reviewDetail.appendChild(solution);
   renderReviewList();
+  updateReviewNav();
 }
 
 function flattenQuestions() {
